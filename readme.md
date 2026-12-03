@@ -59,3 +59,49 @@ python run_knowedit_llama2.py     --editing_method=LoRA     --hparams_dir=../hpa
 | ---------------- | -------- | ---------- | ------------- |
 | _sequential_edit | False    | True       | True          |
 | chunk_size       | None     | 100        | len(requests) |
+
+### 4. Hyperparameters
+
+Due to the page limit, the full hyperparameter settings are provided here (referenced in our response to reviewers).
+
+**Adapter (DoRA) and optimization settings.** EditPGI injects trainable adapters into the `q_proj` and `v_proj` modules of all attention layers, with DoRA enabled by default (`use_dora=True`, `use_rslora=False`).
+
+| Hyperparameter | LLaMA-2-7B | Vicuna-7B |
+| -------------- | ---------- | --------- |
+| rank           | 128        | 128       |
+| lora_alpha     | 128        | 256       |
+| lora_dropout   | 0          | 0         |
+| learning rate (Stage 1) | 6e-5 | 6e-5  |
+| learning rate (Stage 2) | 3.6e-5 (0.6x) | 3.6e-5 (0.6x) |
+| training steps (per stage) | 10 | 15 |
+| batch size     | 2          | 2         |
+| weight decay   | 0          | 0         |
+| max sequence length | 30   | 30        |
+| optimizer      | Adam       | Adam      |
+
+Stage 2 uses a learning rate scaled by 0.6 relative to Stage 1 (`lr_stage2 = lr * 0.6` in `lora_editpgi_main9.py`).
+
+**Graph expansion settings** (defaults in `easyeditor/models/lora/data_engine9_template.py`):
+
+| Hyperparameter | Value | Description |
+| -------------- | ----- | ----------- |
+| num_paths      | 5     | number of diverse KG paths sampled per edit |
+| max_depth      | 4     | max hops per sampled path |
+| max_degree     | 15    | max neighbors considered per node during sampling |
+| max_relevant_paths | 3 | paths retained for context construction |
+| context QA per triple  | 1 | generated context memorization samples per triple |
+| reasoning QA per path  | 1 | generated CoT reasoning samples per path |
+| max augmented samples  | 25 | upper bound of augmented samples per edit |
+| gen_max_length | 1000  | max token length of generated context |
+| random seed    | 42    | seed for path sampling |
+
+### 5. Two-Stage Training Details
+
+Each edit is expanded into four task types, trained sequentially in two stages:
+
+| Stage | Task types | Objective |
+| ----- | ---------- | --------- |
+| Stage 1 | Context Memorization, Subgraph Summarization | KL divergence (vs. one-hot targets) for Subgraph Summarization, cross-entropy for Context Memorization |
+| Stage 2 | Standard Edit, Reasoning QA | cross-entropy, prompt tokens masked with `-100` |
+
+Duplicate (prompt, target_new) pairs are removed before each stage. The two stages run serially on the same adapter, without re-initialization between stages.
